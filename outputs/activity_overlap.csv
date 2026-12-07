@@ -1,0 +1,56 @@
+species_a,species_b,n_a,n_b,estimator,overlap
+American Robin,Canada Goose,175,38,Dhat1,0.6936425028473847
+American Robin,Common Raccoon,175,1137,Dhat4,0.1678348270276539
+American Robin,Coyote,175,117,Dhat4,0.22052700723116408
+American Robin,Eastern Chipmunk,175,69,Dhat4,0.7912796918235204
+American Robin,Eastern Cottontail,175,203,Dhat4,0.3307862625615146
+American Robin,Eastern Gray Squirrel,175,3700,Dhat4,0.73597034393098415
+American Robin,Groundhog,175,95,Dhat4,0.8444933950676988
+American Robin,Red Fox,175,1821,Dhat4,0.31684567346354153
+American Robin,Virginia Opossum,175,185,Dhat4,0.10669564050924679
+American Robin,White-tailed Deer,175,1118,Dhat4,0.4680322823183244
+Canada Goose,Common Raccoon,38,1137,Dhat1,0.10264841414058322
+Canada Goose,Coyote,38,117,Dhat1,0.14498844108928255
+Canada Goose,Eastern Chipmunk,38,69,Dhat1,0.7444280895578324
+Canada Goose,Eastern Cottontail,38,203,Dhat1,0.2576647263026919
+Canada Goose,Eastern Gray Squirrel,38,3700,Dhat1,0.60128467730191415
+Canada Goose,Groundhog,38,95,Dhat1,0.7013604247831207
+Canada Goose,Red Fox,38,1821,Dhat1,0.23493828253648488
+Canada Goose,Virginia Opossum,38,185,Dhat1,0.05445082380672593
+Canada Goose,White-tailed Deer,38,1118,Dhat1,0.3370018540483732
+Common Raccoon,Coyote,1137,117,Dhat4,0.8275918591277519
+Common Raccoon,Eastern Chipmunk,1137,69,Dhat4,0.025414115594121107
+Common Raccoon,Eastern Cottontail,1137,203,Dhat4,0.7623729535235471
+Common Raccoon,Eastern Gray Squirrel,1137,3700,Dhat4,0.09308439575425184
+Common Raccoon,Groundhog,1137,95,Dhat4,0.12600644734782465
+Common Raccoon,Red Fox,1137,1821,Dhat4,0.7266065364014366
+Common Raccoon,Virginia Opossum,1137,185,Dhat4,0.8698199423558755
+Common Raccoon,White-tailed Deer,1137,1118,Dhat4,0.5937015808150867
+Coyote,Eastern Chipmunk,117,69,Dhat4,0.07017491917863206
+Coyote,Eastern Cottontail,117,203,Dhat4,0.7830585139984316
+Coyote,Eastern Gray Squirrel,117,3700,Dhat4,0.12925979217069716
+Coyote,Groundhog,117,95,Dhat4,0.1487612196242261
+Coyote,Red Fox,117,1821,Dhat4,0.7008914651345733
+Coyote,Virginia Opossum,117,185,Dhat4,0.7664690278550639
+Coyote,White-tailed Deer,117,1118,Dhat4,0.6193890025104704
+Eastern Chipmunk,Eastern Cottontail,69,203,Dhat4,0.17128383286745819
+Eastern Chipmunk,Eastern Gray Squirrel,69,3700,Dhat4,0.7203923604511846
+Eastern Chipmunk,Groundhog,69,95,Dhat4,0.856159626938332
+Eastern Chipmunk,Red Fox,69,1821,Dhat4,0.1568264779558214
+Eastern Chipmunk,Virginia Opossum,69,185,Dhat4,0.013654497265338088
+Eastern Chipmunk,White-tailed Deer,69,1118,Dhat4,0.312178176641718
+Eastern Cottontail,Eastern Gray Squirrel,203,3700,Dhat4,0.26878707345373515
+Eastern Cottontail,Groundhog,203,95,Dhat4,0.29319788189917334
+Eastern Cottontail,Red Fox,203,1821,Dhat4,0.843733767913355
+Eastern Cottontail,Virginia Opossum,203,185,Dhat4,0.6253399093127283
+Eastern Cottontail,White-tailed Deer,203,1118,Dhat4,0.8017899896632011
+Eastern Gray Squirrel,Groundhog,3700,95,Dhat4,0.8252029374184406
+Eastern Gray Squirrel,Red Fox,3700,1821,Dhat4,0.2653773257603752
+Eastern Gray Squirrel,Virginia Opossum,3700,185,Dhat4,0.03837283461269187
+Eastern Gray Squirrel,White-tailed Deer,3700,1118,Dhat4,0.45562337500905237
+Groundhog,Red Fox,95,1821,Dhat4,0.2836353492098259
+Groundhog,Virginia Opossum,95,185,Dhat4,0.06506559988623058
+Groundhog,White-tailed Deer,95,1118,Dhat4,0.44239775479781307
+Red Fox,Virginia Opossum,1821,185,Dhat4,0.5976729009481604
+Red Fox,White-tailed Deer,1821,1118,Dhat4,0.7940453509164459
+Virginia Opossum,White-tailed Deer,185,1118,Dhat4,0.4657446186866404

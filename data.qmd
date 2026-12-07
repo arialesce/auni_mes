@@ -37,6 +37,11 @@ leaflet(locations) |>
 ```
 
 ```{r}
+
+unhelpful <- c("STAFF/SETUP", "NONE", "Vehicle", "Unidentified")
+
+domestics <- c("Human", "Domestic Dog", "Domestic Cat (House Cat)")
+
 main <- read.csv('UWIN_Penn_Vet_Accessing_Nature_May_2025_-_present_2026-10-05_Reports/UWIN_Penn_Vet_UWIN_Penn_Vet_Accessing_Nature_May_2025_-_present_main_report.csv') |>
   filter(!(species_common_name %in% unhelpful)) |>
   filter(!(species_common_name %in% domestics)) |>
@@ -65,11 +70,6 @@ main |>
 main |>
   group_by(species_common_name) |>
   summarize(count = n())
-
-
-unhelpful <- c("STAFF/SETUP", "NONE", "Vehicle", "Unidentified")
-
-domestics <- c("Human", "Domestic Dog", "Domestic Cat (House Cat)")
 
 #unidentified: filter(!(species_scientific_name == ''))
   
