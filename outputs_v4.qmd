@@ -1,0 +1,530 @@
+---
+title: "Outputs: events, QC, and the four dashboard outputs"
+format: html
+---
+
+## How this file is organized
+
+This file **builds on data.qmd and does not change it**.
+
+Sections 0 to 2 are unchanged from the previous version (setup, independent events, QC checks).
+Section 3 is new and produces the four outputs on the updated output list:
+
+| Output | What it shows | Section |
+|---|---|---|
+| % of presence across species | share of the independent events at each location made up by each species (one pie per location) | 3a |
+| Day/night v. location | number and percent of daytime and nighttime events at each location | 3b |
+| Frequency v. location | average number of events per trap-day at each location | 3c |
+| Richness v. location | number of species observed at each location | 3d |
+
+The earlier activity-pattern, overlap and site-by-species plots are not on the updated list. They are kept at
+the bottom of the file but are **not run** (`eval: false`), so nothing was deleted.
+
+## 0. Setup
+
+This copies the cleaning from data.qmd so the numbers match. The one change is that the lists `unhelpful`
+and `domestics` are defined **before** they are used (in data.qmd they come after, which breaks a fresh run).
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(lubridate)
+
+event_gap_min        <- 30     # minutes between detections of the same species at the same camera = new event
+min_trap_days        <- 60     # sites below this are FLAGGED, not removed
+max_unid_share       <- 0.10   # sites above this share of unidentified tags are FLAGGED
+min_events_activity  <- 30     # species with fewer events are left out of activity plots
+project_start        <- ymd("2025-05-01")
+export_date          <- ymd("2026-10-05")
+
+report_dir <- "UWIN_Penn_Vet_Accessing_Nature_May_2025_-_present_2026-10-05_Reports"
+report_file <- function(name) {
+  file.path(report_dir,
+            paste0("UWIN_Penn_Vet_UWIN_Penn_Vet_Accessing_Nature_May_2025_-_present_", name, ".csv"))
+}
+dir.create("outputs", showWarnings = FALSE)
+
+unhelpful <- c("STAFF/SETUP", "NONE", "Vehicle", "Unidentified")
+domestics <- c("Human", "Domestic Dog", "Domestic Cat (House Cat)")
+
+# cleaning
+locations <- read.csv(report_file("location_report")) |>
+  mutate(longitude = -abs(longitude)) |>
+  mutate(latitude  =  abs(latitude))
+
+main_all <- read.csv(report_file("main_report")) |>
+  mutate(longitude = -abs(longitude)) |>
+  mutate(latitude  =  abs(latitude)) |>
+  mutate(superlocation = str_extract(location, "[:alpha:]*")) |>
+
+  mutate(datetime = ymd_hms(image_date_time, tz = "UTC"))
+
+main <- main_all |>
+  filter(!(species_common_name %in% unhelpful)) |>
+  filter(!(species_common_name %in% domestics)) |>
+  filter(!(species_scientific_name == ""))
+
+sets <- read.csv(report_file("image_set_report")) |>
+  mutate(start = ymd_hms(trimws(image_set_start_date_time), tz = "UTC"),
+         end   = ymd_hms(trimws(image_set_end_date_time),   tz = "UTC"))
+sets_complete <- sets |> filter(image_set_status == "Tagging Complete")
+
+# wildlife rows that belong to finished sets only (sets still "Ready for Tagging" are incomplete)
+main_complete <- main |> semi_join(sets_complete, by = "image_set_id")
+
+cat("wildlife rows:", nrow(main), "| in finished sets:", nrow(main_complete), "\n")
+```
+
+## 1. Independent events
+
+**Why:** one animal walking past a camera can trigger many photos. Counting photos overstates activity.
+We count one **event** per animal visit: a new event starts when the same species at the same camera
+has not been seen for more than `event_gap_min` minutes. The proposal says the threshold must be stated in the report.
+
+```{r}
+#| label: events
+events <- main_complete |>
+  mutate(n_ind = suppressWarnings(as.numeric(individual_count))) |>   # "VNA" becomes NA
+  arrange(location, species_common_name, datetime) |>
+  group_by(location, species_common_name) |>
+  mutate(gap_min   = as.numeric(difftime(datetime, lag(datetime), units = "mins")),
+         new_event = is.na(gap_min) | gap_min > event_gap_min,
+         event_no  = cumsum(new_event)) |>
+  group_by(location, species_common_name, event_no) |>
+  summarise(event_start    = min(datetime),
+            event_end      = max(datetime),
+            n_images       = n(),
+            max_individuals = if (all(is.na(n_ind))) NA_real_ else max(n_ind, na.rm = TRUE),
+            .groups = "drop") |>
+  mutate(event_id = row_number())
+
+cat("rows:", nrow(main_complete), "-> independent events:", nrow(events), "\n")
+
+events |> count(species_common_name, sort = TRUE) |> head(10)
+
+write_csv(events, "outputs/events.csv")
+```
+
+## 2. QC checks
+
+### 2a. Sampling effort (trap-days)
+
+```{r}
+#| label: effort
+effort_by_set <- sets |>
+  arrange(location, start) |>
+  group_by(location) |>
+  mutate(prev_max_end = lag(cummax(as.numeric(end)), default = -Inf),
+         eff_start    = pmax(as.numeric(start), prev_max_end),
+         eff_days     = pmax(as.numeric(end) - eff_start, 0) / 86400) |>
+  ungroup()
+
+effort <- effort_by_set |>
+  group_by(location) |>
+  summarise(n_sets            = n(),
+            n_sets_untagged   = sum(image_set_status != "Tagging Complete"),
+            images_untagged   = sum(image_set_count_total[image_set_status != "Tagging Complete"]),
+            first_image       = min(start),
+            last_image        = max(end),
+            trap_days_all     = sum(eff_days),
+            trap_days_tagged  = sum(eff_days[image_set_status == "Tagging Complete"]),
+            .groups = "drop")
+
+effort |> arrange(trap_days_tagged)
+```
+
+### 2b. Gaps between deployments
+
+Days with no data between one image set and the next at the same camera.
+
+```{r}
+#| label: gaps
+set_gaps <- sets |>
+  arrange(location, start) |>
+  group_by(location) |>
+  mutate(prev_end = lag(cummax(as.numeric(end))),
+         gap_days = (as.numeric(start) - prev_end) / 86400) |>
+  ungroup() |>
+  filter(!is.na(gap_days), gap_days > 7) |>
+  select(location, set_start = start, gap_days)
+
+set_gaps |> arrange(desc(gap_days))
+```
+
+### 2c. Timestamps
+
+
+```{r}
+#| label: timestamps
+main_all |>
+  summarise(missing_time   = sum(is.na(datetime)),
+            before_project = sum(datetime < project_start, na.rm = TRUE),
+            after_export   = sum(datetime > export_date + 1, na.rm = TRUE))
+
+main_all |>
+  left_join(select(sets, image_set_id, start, end), by = "image_set_id") |>
+  summarise(outside_set_window = sum(datetime < start | datetime > end + 60, na.rm = TRUE))
+```
+
+### 2d. Identification quality per site
+
+Share of animal tags that could not be identified to species (blank scientific name), the share of tags
+flagged for review, and the share of blurred images.
+
+```{r}
+#| label: id_quality
+images <- read.csv(report_file("image_report"))
+
+id_quality <- main_all |>
+  semi_join(sets_complete, by = "image_set_id") |>
+  filter(!(species_common_name %in% c("NONE", "STAFF/SETUP", "Vehicle", "Human"))) |>
+  group_by(location) |>
+  summarise(n_animal_tags = n(),
+            unid_share    = mean(species_scientific_name == ""),
+            review_share  = mean(tag_needs_review == "t"),
+            .groups = "drop")
+
+blur <- images |>
+  group_by(location) |>
+  summarise(blur_share = mean(image_is_blurred == "t"), .groups = "drop")
+
+id_quality |> arrange(desc(unid_share)) |> head(10)
+```
+
+### 2e. One table per site
+
+Combines effort, events, species richness and the QC flags. **Detections per 100 trap-days** lets cameras with
+different run times be compared.
+
+```{r}
+#| label: site_summary
+site_summary <- effort |>
+  left_join(count(events, location, name = "n_events"), by = "location") |>
+  left_join(main_complete |> group_by(location) |>
+              summarise(species_richness = n_distinct(species_common_name)), by = "location") |>
+  left_join(id_quality, by = "location") |>
+  left_join(blur, by = "location") |>
+  mutate(n_events = replace_na(n_events, 0),
+         events_per_100_trap_days = if_else(trap_days_tagged > 0,
+                                            n_events / trap_days_tagged * 100, NA_real_),
+         flag_no_tagged_data = trap_days_tagged == 0,
+         flag_low_effort     = trap_days_tagged > 0 & trap_days_tagged < min_trap_days,
+         flag_high_unid      = !is.na(unid_share) & unid_share > max_unid_share)
+
+site_summary |>
+  select(location, trap_days_tagged, n_events, events_per_100_trap_days,
+         species_richness, unid_share, starts_with("flag_")) |>
+  arrange(location)
+
+write_csv(site_summary, "outputs/qc_site_summary.csv")
+```
+
+## 3. Dashboard outputs
+
+All four outputs use the independent events from section 1 (finished image sets only) and the site table from 2e.
+
+**Anonymous site labels.** The public dashboard must not show real camera names or coordinates, so every
+plot by location uses labels such as "Location 07". The labels are assigned in a random but repeatable order
+(`set.seed(2026)`, the same as the previous version, so labels do not change). The file
+`outputs/PRIVATE_site_key.csv` maps real names to labels. Do not commit or share it (add `outputs/PRIVATE_*`
+to `.gitignore`).
+
+```{r}
+#| label: site_labels
+set.seed(2026)
+site_key <- tibble(location = sample(sort(unique(locations$location)))) |>
+  mutate(site_label = sprintf("Location %02d", row_number()))
+
+write_csv(site_key, "outputs/PRIVATE_site_key.csv")
+```
+
+### 3a. % of presence across species (pie chart, one per location)
+
+**What it shows:** for each location, the percent of that location's independent events made up by each species.
+A pie with every species is unreadable, so the `top_n_species` most common species **across the whole network** get
+their own slice and the rest are grouped as "All other species". Using the same species list and colours for every
+location lets the pies be compared. Change `top_n_species` to show more or fewer. A network-wide pie is drawn first
+as a reference. Sites with no tagged data have no events and do not appear. A slice is only labelled with its
+percent when it is at least `label_min_pct`.
+
+```{r}
+#| label: species_share
+top_n_species <- 8
+label_min_pct <- 8
+
+species_share <- events |>
+  count(species_common_name, name = "n_events") |>
+  arrange(desc(n_events)) |>
+  mutate(pct = n_events / sum(n_events) * 100)
+
+write_csv(species_share, "outputs/species_share.csv")
+
+top_species_list <- species_share$species_common_name[seq_len(min(top_n_species, nrow(species_share)))]
+other_label <- "All other species"
+pie_levels <- c(top_species_list, other_label)
+pie_cols <- setNames(c(hcl.colors(length(top_species_list), "viridis"), "grey70"), pie_levels)
+
+group_species <- function(x) factor(if_else(x %in% top_species_list, x, other_label), levels = pie_levels)
+
+# network-wide pie
+pie_all <- events |>
+  mutate(group = group_species(species_common_name)) |>
+  count(group, name = "n_events", .drop = FALSE) |>
+  mutate(pct = n_events / sum(n_events) * 100)
+
+ggplot(pie_all, aes(x = "", y = pct, fill = group)) +
+  geom_col(width = 1, colour = "white") +
+  geom_text(aes(label = ifelse(pct >= label_min_pct, sprintf("%.0f%%", pct), "")),
+            position = position_stack(vjust = 0.5), colour = "white", size = 3.5) +
+  coord_polar(theta = "y") +
+  scale_fill_manual(values = pie_cols, name = NULL, drop = FALSE) +
+  labs(title = "All locations together") +
+  theme_void()
+
+# one pie per location
+species_share_site <- events |>
+  mutate(group = group_species(species_common_name)) |>
+  count(location, group, name = "n_events", .drop = FALSE) |>
+  group_by(location) |>
+  mutate(n_site = sum(n_events), pct = n_events / n_site * 100) |>
+  ungroup() |>
+  filter(n_site > 0) |>
+  left_join(site_key, by = "location")
+
+write_csv(species_share_site, "outputs/species_share_by_site.csv")   # contains real names: internal use
+
+ggplot(species_share_site, aes(x = "", y = pct, fill = group)) +
+  geom_col(width = 1, colour = "white", linewidth = 0.3) +
+  geom_text(aes(label = ifelse(pct >= label_min_pct, sprintf("%.0f%%", pct), "")),
+            position = position_stack(vjust = 0.5), colour = "white", size = 2.6) +
+  coord_polar(theta = "y") +
+  facet_wrap(~ site_label) +
+  scale_fill_manual(values = pie_cols, name = NULL, drop = FALSE) +
+  labs(title = "Share of independent events by species, at each location") +
+  theme_void() +
+  theme(strip.text = element_text(size = 9))
+
+species_share_site |> select(site_label, group, n_events, pct) |> arrange(site_label, desc(n_events))
+```
+
+### 3b. Day/night v. location
+
+**What it shows:** for each location, the number and percent of events that started in daytime and at night.
+
+**How:** an event is **daytime** if its start time is between sunrise and sunset on that date at that camera's
+coordinates, and **nighttime** otherwise. Sunrise and sunset come from `suntools::sunriset()`. They are calculated
+for the calendar date of each event (noon on that date is used to pick the date, which avoids an error of one hour
+on the two days a year when the clocks change), and the camera clock is treated as
+**Philadelphia local time** (`America/New_York`). Twilight is not treated separately, so dawn and dusk events
+fall on whichever side of sunrise or sunset they occur. The coordinates are used only for this calculation and are
+not shown in any output.
+
+```{r}
+#| label: day_night
+library(suntools)
+
+camera_tz <- "America/New_York"   # TEAM CHECK: the camera clock is assumed to be local time
+
+site_coords <- locations |> distinct(location, .keep_all = TRUE) |> select(location, latitude, longitude)
+
+dn <- events |>
+  left_join(site_coords, by = "location") |>
+  mutate(local_time = force_tz(event_start, camera_tz),                  # same clock reading, local time zone
+         noon_date  = as_datetime(as_date(event_start)) + hours(12))     # noon on the calendar date of the event
+
+cat("events without a usable local time or coordinates:",
+    sum(is.na(dn$local_time) | is.na(dn$latitude)), "\n")
+
+ok <- !is.na(dn$local_time) & !is.na(dn$latitude)
+xy <- cbind(dn$longitude[ok], dn$latitude[ok])
+
+sun_rise <- sunriset(xy, dn$noon_date[ok], direction = "sunrise", POSIXct.out = TRUE)$time
+sun_set  <- sunriset(xy, dn$noon_date[ok], direction = "sunset",  POSIXct.out = TRUE)$time
+
+rise_n <- as.numeric(sun_rise)
+set_n  <- as.numeric(sun_set)
+set_n  <- if_else(set_n < rise_n, set_n + 86400, set_n)   # sunset can be returned on the previous UTC date
+
+dn$period <- NA_character_
+t_n <- as.numeric(dn$local_time[ok])
+dn$period[ok] <- if_else(t_n >= rise_n & t_n < set_n, "Day", "Night")
+
+day_night <- dn |>
+  filter(!is.na(period)) |>
+  count(location, period) |>
+  pivot_wider(names_from = period, values_from = n, values_fill = 0) |>
+  mutate(n_total   = Day + Night,
+         pct_day   = Day   / n_total * 100,
+         pct_night = Night / n_total * 100) |>
+  rename(n_day = Day, n_night = Night) |>
+  left_join(site_key, by = "location")
+
+write_csv(day_night, "outputs/day_night_by_site.csv")   # contains real names: internal use
+
+day_night |> arrange(site_label)
+
+day_night |>
+  select(site_label, n_day, n_night) |>
+  pivot_longer(c(n_day, n_night), names_to = "period", values_to = "n") |>
+  mutate(period = recode(period, n_day = "Day", n_night = "Night")) |>
+  ggplot(aes(site_label, n, fill = period)) +
+  geom_col(position = "fill") +
+  scale_y_continuous(labels = scales::percent) +
+  scale_fill_manual(values = c(Day = "#E8B84A", Night = "#2F3E6B"), name = NULL) +
+  coord_flip() +
+  labs(x = NULL, y = "Share of events at the location") +
+  theme_minimal()
+```
+
+### 3c and 3d. Frequency and richness v. location
+
+Both plots are bars by location with the value written at the end of each bar. Sites below `min_trap_days`
+are **kept** and marked with an asterisk (the proposal says low-effort sites must be reported, not dropped), and a
+note appears under the plot only if there is such a site. Sites with no tagged data have no value and are not shown.
+
+```{r}
+#| label: site_bars
+site_bar <- function(data, value, title, subtitle, xlab, digits = 0) {
+  data <- data |>
+    mutate(axis_label = paste0(site_label, if_else(flag_low_effort, "*", "")),
+           axis_label = reorder(axis_label, .data[[value]]))
+  ggplot(data, aes(axis_label, .data[[value]])) +
+    geom_col(fill = "#3B7A6B", width = 0.75) +
+    geom_text(aes(label = sprintf(paste0("%.", digits, "f"), .data[[value]])), hjust = -0.2, size = 3.6) +
+    scale_y_continuous(expand = expansion(mult = c(0, 0.1))) +
+    coord_flip() +
+    labs(title = title, subtitle = subtitle, x = NULL, y = xlab,
+         caption = if (any(data$flag_low_effort)) paste0("* camera ran fewer than ", min_trap_days, " days") else NULL) +
+    theme_minimal() +
+    theme(plot.title.position = "plot",
+          plot.subtitle = element_text(colour = "grey30"),
+          plot.caption = element_text(colour = "grey40", hjust = 0),
+          panel.grid.major.y = element_blank())
+}
+
+site_rows <- site_summary |>
+  filter(trap_days_tagged > 0) |>
+  left_join(site_key, by = "location")
+```
+
+**3c. Frequency.** Independent events (one animal visit, section 1) divided by the days the camera was running
+(trap-days, section 2a). Dividing by running days lets cameras with different run times be compared.
+
+```{r}
+#| label: frequency
+frequency_tbl <- site_rows |>
+  mutate(events_per_trap_day = n_events / trap_days_tagged) |>
+  select(location, site_label, trap_days_tagged, n_events, events_per_trap_day, flag_low_effort)
+
+write_csv(frequency_tbl, "outputs/frequency_by_site.csv")
+
+site_bar(frequency_tbl, "events_per_trap_day",
+         title    = "How often are animals detected at each location?",
+         subtitle = "Average animal visits per day the camera was running",
+         xlab     = "Animal visits per day", digits = 1)
+```
+
+**3d. Richness.** The number of different species detected at each location.
+
+```{r}
+#| label: richness
+richness_tbl <- site_rows |>
+  select(location, site_label, trap_days_tagged, species_richness, flag_low_effort)
+
+write_csv(richness_tbl, "outputs/richness_by_site.csv")
+
+site_bar(richness_tbl, "species_richness",
+         title    = "How many species were seen at each location?",
+         subtitle = "Number of different species detected",
+         xlab     = "Number of species")
+```
+
+### 3e. One table for the dashboard
+
+```{r}
+#| label: dashboard_table
+dashboard_table <- site_key |>
+  left_join(select(frequency_tbl, location, trap_days_tagged, n_events, events_per_trap_day, flag_low_effort),
+            by = "location") |>
+  left_join(select(richness_tbl, location, species_richness), by = "location") |>
+  left_join(select(day_night, location, n_day, n_night, pct_day, pct_night), by = "location") |>
+  arrange(site_label)
+
+# public version: no real site names
+dashboard_table |> select(-location) |> write_csv("outputs/dashboard_site_table_PUBLIC.csv")
+dashboard_table
+```
+
+## Not on the current output list (kept, not run)
+
+The activity-pattern, overlap and site-by-species plots from the previous version. Change `eval: false` to
+`eval: true` to run them again.
+
+```{r}
+#| label: activity_data
+#| eval: false
+act <- events |>
+  mutate(hour_dec = hour(event_start) + minute(event_start) / 60 + second(event_start) / 3600,
+         time_rad = hour_dec / 24 * 2 * pi)      # the overlap package wants radians
+
+species_ok <- act |> count(species_common_name) |> filter(n >= min_events_activity) |> pull(species_common_name)
+act_ok <- act |> filter(species_common_name %in% species_ok)
+cat("species with enough events:", length(species_ok), "\n")
+```
+
+```{r}
+#| label: activity_plot
+#| eval: false
+wrap <- bind_rows(act_ok,
+                  act_ok |> mutate(hour_dec = hour_dec - 24),
+                  act_ok |> mutate(hour_dec = hour_dec + 24))
+
+ggplot(wrap, aes(hour_dec)) +
+  geom_density(aes(y = after_stat(density) * 3), fill = "grey70") +
+  facet_wrap(~ species_common_name) +
+  coord_cartesian(xlim = c(0, 24)) +
+  scale_x_continuous(breaks = seq(0, 24, 6)) +
+  labs(x = "Hour of day (camera clock)", y = "Relative activity") +
+  theme_bw()
+```
+
+```{r}
+#| label: activity_overlap
+#| eval: false
+library(overlap)
+
+pairs <- combn(species_ok, 2, simplify = FALSE)
+
+activity_overlap <- map_dfr(pairs, function(p) {
+  a <- act_ok$time_rad[act_ok$species_common_name == p[1]]
+  b <- act_ok$time_rad[act_ok$species_common_name == p[2]]
+  est_type <- if (min(length(a), length(b)) < 50) "Dhat1" else "Dhat4"
+  tibble(species_a = p[1], species_b = p[2], n_a = length(a), n_b = length(b),
+         estimator = est_type, overlap = unname(overlapEst(a, b, type = est_type)))
+})
+
+activity_overlap |> arrange(desc(overlap))
+write_csv(activity_overlap, "outputs/activity_overlap.csv")
+```
+
+```{r}
+#| label: site_by_species
+#| eval: false
+public_tbl <- events |>
+  count(location, species_common_name, name = "n_events") |>
+  left_join(select(effort, location, trap_days_tagged), by = "location") |>
+  filter(trap_days_tagged > 0) |>
+  mutate(rate = n_events / trap_days_tagged * 100) |>
+  left_join(site_key, by = "location")
+
+top_species <- events |> count(species_common_name, sort = TRUE) |> head(8) |> pull(species_common_name)
+
+public_tbl |>
+  filter(species_common_name %in% top_species) |>
+  ggplot(aes(species_common_name, site_label, fill = rate)) +
+  geom_tile() +
+  scale_fill_viridis_c(name = "Events per\n100 trap-days") +
+  labs(x = NULL, y = NULL) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
